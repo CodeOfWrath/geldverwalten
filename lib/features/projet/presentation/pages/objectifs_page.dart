@@ -158,11 +158,11 @@ class _ObjectifsPageState extends State<ObjectifsPage> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _montantCibleController,
-                    keyboardType: TextInputType.number,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     enabled: !isSaving,
-                    decoration: const InputDecoration(
-                      labelText: "Montant cible (FCFA)",
-                      hintText: "ex: 100000",
+                    decoration: InputDecoration(
+                      labelText: "Montant cible ($_currencySymbol)",
+                      hintText: "ex: 100",
                     ),
                   ),
                 ],
@@ -189,13 +189,15 @@ class _ObjectifsPageState extends State<ObjectifsPage> {
                             return;
                           }
 
-                          final targetAmount = int.tryParse(_montantCibleController.text.trim()) ?? 100000;
+                          final enteredCibleText = _montantCibleController.text.trim();
+                          final enteredCible = double.tryParse(enteredCibleText.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 100000.0;
+                          final baseFcfaCible = CurrencyManager.toBaseFcfa(enteredCible, _currencySymbol);
 
                           setDialogState(() {
                             isSaving = true;
                           });
 
-                          await sl.createProjetUseCase(nom, montantCible: targetAmount);
+                          await sl.createProjetUseCase(nom, montantCible: baseFcfaCible);
 
                           _nomProjetController.clear();
                           _montantCibleController.clear();
@@ -208,7 +210,7 @@ class _ObjectifsPageState extends State<ObjectifsPage> {
                             await DbDialogs.showSuccess(
                               this.context,
                               title: "Projet créé avec succès !",
-                              message: "Le projet '$nom' ($targetAmount FCFA) a été correctement enregistré dans la base de données locale.",
+                              message: "Le projet '$nom' (${CurrencyManager.formatConverted(baseFcfaCible, _currencySymbol)}) a été correctement enregistré dans la base de données locale.",
                             );
                             _loadProjets();
                           }

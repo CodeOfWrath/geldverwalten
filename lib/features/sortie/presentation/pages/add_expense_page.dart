@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/di/injection_container.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/util/budget_manager.dart';
+import '../../../../core/util/currency_manager.dart';
 import '../../../../core/util/data_change_notifier.dart';
 import '../../../../core/util/db_loading_dialog.dart';
 import '../../../../core/util/recurring_manager.dart';
@@ -28,6 +29,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
   bool isLoading = false;
   bool isRecurring = false;
   String recurringFrequency = "Mensuel";
+  String _currencySymbol = "FCFA";
 
   List<ProjetEntity> _activeProjets = [];
   ProjetEntity? selectedProjet;
@@ -55,15 +57,24 @@ class _AddExpensePageState extends State<AddExpensePage> {
     super.initState();
     isExpenseMode = widget.initialIsExpense;
     selectedCategory = isExpenseMode ? "Alimentation" : "Salaire";
-    _loadActiveProjets();
+    _loadData();
+    dataChangeNotifier.addListener(_loadData);
   }
 
-  Future<void> _loadActiveProjets() async {
+  @override
+  void dispose() {
+    dataChangeNotifier.removeListener(_loadData);
+    super.dispose();
+  }
+
+  Future<void> _loadData() async {
     try {
       final list = await sl.getProjetsUseCase();
+      final currency = await CurrencyManager.getCurrency();
       if (mounted) {
         setState(() {
           _activeProjets = list;
+          _currencySymbol = currency;
         });
       }
     } catch (_) {}
@@ -81,8 +92,8 @@ class _AddExpensePageState extends State<AddExpensePage> {
       return;
     }
 
-    final intAmount = int.tryParse(amountText.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-    if (intAmount <= 0) {
+    final enteredAmount = double.tryParse(amountText.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0.0;
+    if (enteredAmount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text("Veuillez entrer un montant valide supérieur à 0."),
@@ -101,6 +112,9 @@ class _AddExpensePageState extends State<AddExpensePage> {
       );
       return;
     }
+
+    // Convert amount entered in selected currency (e.g. 100 EUR) into normalized base FCFA value
+    final intAmountFcfa = CurrencyManager.toBaseFcfa(enteredAmount, _currencySymbol);
 
     // 1. Show blocking DB loading popup
     DbDialogs.showLoading(
@@ -131,18 +145,18 @@ class _AddExpensePageState extends State<AddExpensePage> {
         }
 
         alertLimit = await BudgetManager.getLimit(selectedCategory);
-        alertNewTotal = existingCatTotal + intAmount;
+        alertNewTotal = existingCatTotal + intAmountFcfa;
         if (alertLimit > 0) {
           alertPct = ((alertNewTotal / alertLimit) * 100).toInt();
         }
 
-        await sl.addSortieUseCase(raison, amountText, 1);
+        await sl.addSortieUseCase(raison, intAmountFcfa.toString(), 1);
       } else {
-        await sl.addEntreeUseCase(raison, intAmount);
+        await sl.addEntreeUseCase(raison, intAmountFcfa);
 
         // If an income is linked to a project/goal, increment its montantActuel
         if (selectedProjet != null) {
-          await sl.projetLocalDataSource.updateProjetMontant(selectedProjet!.id, intAmount);
+          await sl.projetLocalDataSource.updateProjetMontant(selectedProjet!.id, intAmountFcfa);
           dataChangeNotifier.notifyDataChanged();
         }
       }
@@ -152,7 +166,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
           RecurringTransaction(
             id: DateTime.now().millisecondsSinceEpoch.toString(),
             title: raison,
-            amount: intAmount,
+            amount: intAmountFcfa,
             category: selectedCategory,
             frequency: recurringFrequency,
             isExpense: isExpenseMode,
@@ -199,7 +213,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "Attention ! Avec cette dépense de $amountText FCFA, vous avez atteint $alertPct% de votre budget alloué à la catégorie '$selectedCategory'.",
+                      "Attention ! Avec cette dépense de $amountText $_currencySymbol, vous avez atteint $alertPct% de votre budget alloué à la catégorie '$selectedCategory'.",
                       style: const TextStyle(fontSize: 13, height: 1.4),
                     ),
                     const SizedBox(height: 12),
@@ -214,7 +228,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                         children: [
                           const Text("Total consommé :", style: TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
                           Text(
-                            "$alertNewTotal / $alertLimit FCFA",
+                            "${CurrencyManager.formatConverted(alertNewTotal, _currencySymbol)} / ${CurrencyManager.formatConverted(alertLimit, _currencySymbol)}",
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               color: isOver ? AppColors.accentRed : Colors.orange,
@@ -243,8 +257,8 @@ class _AddExpensePageState extends State<AddExpensePage> {
             context,
             title: "Enregistrement effectif !",
             message: isExpenseMode
-                ? "La dépense de $amountText FCFA a été correctement enregistrée dans la base de données !"
-                : "L'entrée d'argent de $amountText FCFA a été correctement enregistrée dans la base de données !",
+                ? "La dépense de $amountText $_currencySymbol a été correctement enregistrée dans la base de données !"
+                : "L'entrée d'argent de $amountText $_currencySymbol a été correctement enregistrée dans la base de données !",
           );
         }
 
@@ -372,7 +386,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
 
               const SizedBox(height: 20),
 
-              // 2. Amount Display Input
+              // 2. Amount Display Input Card
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
@@ -384,7 +398,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                 child: Column(
                   children: [
                     Text(
-                      isExpenseMode ? "Montant de la dépense" : "Montant du revenu",
+                      isExpenseMode ? "Montant de la dépense ($_currencySymbol)" : "Montant du revenu ($_currencySymbol)",
                       style: TextStyle(fontSize: 13, color: subtextColor),
                     ),
                     const SizedBox(height: 8),
@@ -394,7 +408,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                         IntrinsicWidth(
                           child: TextField(
                             controller: amountController,
-                            keyboardType: TextInputType.number,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             textAlign: TextAlign.center,
                             autofocus: true,
                             style: TextStyle(
@@ -414,7 +428,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          "FCFA",
+                          _currencySymbol,
                           style: TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.bold,
@@ -539,9 +553,11 @@ class _AddExpensePageState extends State<AddExpensePage> {
                                 child: Text("Aucun objectif lié", style: TextStyle(color: textColor)),
                               ),
                               ..._activeProjets.map((p) {
+                                final formattedActuel = CurrencyManager.formatConverted(p.montantActuel, _currencySymbol);
+                                final formattedCible = CurrencyManager.formatConverted(p.montantCible, _currencySymbol);
                                 return DropdownMenuItem<ProjetEntity?>(
                                   value: p,
-                                  child: Text("${p.nomProjet} (${p.montantActuel} / ${p.montantCible} FCFA)", style: TextStyle(color: textColor)),
+                                  child: Text("${p.nomProjet} ($formattedActuel / $formattedCible)", style: TextStyle(color: textColor)),
                                 );
                               }),
                             ],

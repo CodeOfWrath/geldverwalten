@@ -37,9 +37,21 @@ class CurrencyManager {
     dataChangeNotifier.notifyDataChanged();
   }
 
+  /// Converts an amount entered in selected currency (e.g. 100 EUR) into base FCFA storage amount
+  static int toBaseFcfa(double enteredAmount, String currencySymbol) {
+    final rate = exchangeRatesFromFcfa[currencySymbol] ?? 1.0;
+    if (rate <= 0) return enteredAmount.round();
+    return (enteredAmount / rate).round();
+  }
+
+  /// Converts base FCFA storage amount to display value in selected currency
+  static double fromBaseFcfa(int amountFcfa, String currencySymbol) {
+    final rate = exchangeRatesFromFcfa[currencySymbol] ?? 1.0;
+    return amountFcfa * rate;
+  }
+
   static String formatConverted(int amountFcfa, String targetCurrencySymbol) {
-    final rate = exchangeRatesFromFcfa[targetCurrencySymbol] ?? 1.0;
-    final converted = amountFcfa * rate;
+    final converted = fromBaseFcfa(amountFcfa, targetCurrencySymbol);
     if (targetCurrencySymbol == "FCFA" || targetCurrencySymbol == "FG" || targetCurrencySymbol == "₦") {
       return "${converted.round()} $targetCurrencySymbol";
     }
