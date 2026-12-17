@@ -31,6 +31,9 @@ class NotificationManager {
     showDialog(
       context: context,
       builder: (context) {
+        final textColor = Theme.of(context).colorScheme.onSurface;
+        final subtextColor = textColor.withValues(alpha: 0.7);
+
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: Row(
@@ -56,25 +59,25 @@ class NotificationManager {
               ),
             ],
           ),
-          content: const Column(
+          content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 "Rappel quotidien (20:00) :",
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textSecondary),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: subtextColor),
               ),
-              SizedBox(height: 8),
+              const SizedBox(height: 8),
               Text(
                 "N'oubliez pas d'enregistrer vos dépenses et revenus d'aujourd'hui pour garder le contrôle de votre budget !",
-                style: TextStyle(fontSize: 14, color: AppColors.textPrimary, height: 1.4),
+                style: TextStyle(fontSize: 14, color: textColor, height: 1.4),
               ),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text("Plus tard", style: TextStyle(color: AppColors.textSecondary)),
+              child: Text("Plus tard", style: TextStyle(color: subtextColor)),
             ),
             ElevatedButton(
               onPressed: () {

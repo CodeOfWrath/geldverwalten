@@ -8,6 +8,9 @@ class DbDialogs {
       context: context,
       barrierDismissible: false,
       builder: (context) {
+        final textColor = Theme.of(context).colorScheme.onSurface;
+        final subtextColor = textColor.withValues(alpha: 0.7);
+
         return PopScope(
           canPop: false,
           child: Dialog(
@@ -29,18 +32,18 @@ class DbDialogs {
                   Text(
                     message,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
-                      color: AppColors.textPrimary,
+                      color: textColor,
                     ),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     "Veuillez patienter...",
                     style: TextStyle(
                       fontSize: 12,
-                      color: AppColors.textSecondary,
+                      color: subtextColor,
                     ),
                   ),
                 ],
@@ -69,6 +72,8 @@ class DbDialogs {
       context: context,
       barrierDismissible: false,
       builder: (context) {
+        final textColor = Theme.of(context).colorScheme.onSurface;
+
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: Row(
@@ -96,7 +101,7 @@ class DbDialogs {
           ),
           content: Text(
             message,
-            style: const TextStyle(fontSize: 14, color: AppColors.textPrimary, height: 1.4),
+            style: TextStyle(fontSize: 14, color: textColor, height: 1.4),
           ),
           actions: [
             ElevatedButton(

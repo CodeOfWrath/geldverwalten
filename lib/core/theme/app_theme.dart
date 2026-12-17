@@ -88,10 +88,9 @@ class AppTheme {
   }
 
   static ThemeData get darkTheme {
-    // Slightly lightened dark mode surfaces for enhanced readability
-    const darkBg = Color(0xFF14241C);
-    const darkSurface = Color(0xFF1E362A);
-    const darkBorder = Color(0xFF2C4A3A);
+    const darkBg = Color(0xFF101814);
+    const darkSurface = Color(0xFF1A2620);
+    const darkBorder = Color(0xFF283A30);
 
     return ThemeData(
       brightness: Brightness.dark,
@@ -120,6 +119,8 @@ class AppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: darkSurface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        titleTextStyle: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+        contentTextStyle: const TextStyle(color: Colors.white70, fontSize: 14),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
@@ -139,6 +140,8 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: darkSurface,
+        hintStyle: const TextStyle(color: Colors.white54),
+        labelStyle: const TextStyle(color: Colors.white70),
         contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),

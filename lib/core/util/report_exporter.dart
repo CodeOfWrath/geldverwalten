@@ -4,33 +4,101 @@ import 'package:flutter/services.dart';
 import '../../features/entree/domain/entities/entree_entity.dart';
 import '../../features/sortie/domain/entities/sortie_entity.dart';
 import '../theme/app_colors.dart';
+import 'currency_manager.dart';
 
 class ReportExporter {
+  static Map<String, int> _computeCategoryTotals(List<SortieEntity> sorties) {
+    final Map<String, int> totals = {
+      "Alimentation": 0,
+      "Transport": 0,
+      "Loisirs": 0,
+      "Santé": 0,
+      "Maison": 0,
+      "Autre": 0,
+    };
+
+    for (var s in sorties) {
+      if (s.message.contains("Alimentation")) {
+        totals["Alimentation"] = (totals["Alimentation"] ?? 0) + s.montant;
+      } else if (s.message.contains("Transport")) {
+        totals["Transport"] = (totals["Transport"] ?? 0) + s.montant;
+      } else if (s.message.contains("Loisirs")) {
+        totals["Loisirs"] = (totals["Loisirs"] ?? 0) + s.montant;
+      } else if (s.message.contains("Santé")) {
+        totals["Santé"] = (totals["Santé"] ?? 0) + s.montant;
+      } else if (s.message.contains("Maison")) {
+        totals["Maison"] = (totals["Maison"] ?? 0) + s.montant;
+      } else {
+        totals["Autre"] = (totals["Autre"] ?? 0) + s.montant;
+      }
+    }
+    return totals;
+  }
+
   static String generateCsvReport({
     required String month,
     required List<EntreeEntity> entrees,
     required List<SortieEntity> sorties,
+    required Map<String, int> categoryLimits,
+    required String currencySymbol,
   }) {
     final buffer = StringBuffer();
     buffer.writeln("DÉPENSIA - RAPPORT FINANCIER ($month)");
-    buffer.writeln("Date;Type;Libellé / Catégorie;Montant (FCFA)");
-
-    for (var e in entrees) {
-      buffer.writeln("${e.date};Entrée (Revenu);${e.origine};${e.montant}");
-    }
-
-    for (var s in sorties) {
-      buffer.writeln("${s.date};Sortie (Dépense);${s.message};${s.montant}");
-    }
+    buffer.writeln("Devise;$currencySymbol");
+    buffer.writeln("");
 
     final totalEntrees = entrees.fold<int>(0, (sum, item) => sum + item.montant);
     final totalSorties = sorties.fold<int>(0, (sum, item) => sum + item.montant);
     final solde = totalEntrees - totalSorties;
 
+    final fmtTotalEntrees = CurrencyManager.formatConverted(totalEntrees, currencySymbol);
+    final fmtTotalSorties = CurrencyManager.formatConverted(totalSorties, currencySymbol);
+    final fmtSolde = CurrencyManager.formatConverted(solde, currencySymbol);
+
+    buffer.writeln("RÉSUMÉ DE LA PÉRIODE;MONTANT");
+    buffer.writeln("Total Revenus (Entrées);+$fmtTotalEntrees");
+    buffer.writeln("Total Dépenses (Sorties);-$fmtTotalSorties");
+    buffer.writeln("Solde Net;$fmtSolde");
     buffer.writeln("");
-    buffer.writeln("TOTAL REVENUS;$totalEntrees FCFA");
-    buffer.writeln("TOTAL DÉPENSES;$totalSorties FCFA");
-    buffer.writeln("SOLDE NET;$solde FCFA");
+
+    // Section Plafonds
+    buffer.writeln("SUIVI DES PLAFONDS DE BUDGET;DÉPENSÉ;LIMITE;TAUX (%);STATUT");
+    final catTotals = _computeCategoryTotals(sorties);
+    final checkedCategories = categoryLimits.keys.toList();
+
+    if (checkedCategories.isEmpty) {
+      buffer.writeln("Aucun plafond configuré;;;;");
+    } else {
+      for (var cat in checkedCategories) {
+        final spent = catTotals[cat] ?? 0;
+        final limit = categoryLimits[cat] ?? 50000;
+        final ratioPct = limit > 0 ? ((spent / limit) * 100).round() : 0;
+        String status = "OK";
+        if (spent >= limit) {
+          status = "DÉPASSÉ";
+        } else if (ratioPct >= 80) {
+          status = "ALERTE";
+        }
+        final fmtSpent = CurrencyManager.formatConverted(spent, currencySymbol);
+        final fmtLimit = CurrencyManager.formatConverted(limit, currencySymbol);
+        buffer.writeln("$cat;$fmtSpent;$fmtLimit;$ratioPct%;$status");
+      }
+    }
+    buffer.writeln("");
+
+    // Transactions
+    buffer.writeln("DÉTAIL DES TRANSACTIONS");
+    buffer.writeln("Date;Type;Libellé / Catégorie;Montant ($currencySymbol)");
+
+    for (var e in entrees) {
+      final fmtAmt = "+${CurrencyManager.formatConverted(e.montant, currencySymbol)}";
+      buffer.writeln("${e.date};Entrée (Revenu);${e.origine};$fmtAmt");
+    }
+
+    for (var s in sorties) {
+      final fmtAmt = "-${CurrencyManager.formatConverted(s.montant, currencySymbol)}";
+      buffer.writeln("${s.date};Sortie (Dépense);${s.message};$fmtAmt");
+    }
 
     return buffer.toString();
   }
@@ -39,21 +107,55 @@ class ReportExporter {
     required String month,
     required List<EntreeEntity> entrees,
     required List<SortieEntity> sorties,
+    required Map<String, int> categoryLimits,
+    required String currencySymbol,
   }) {
     final buffer = StringBuffer();
     final totalEntrees = entrees.fold<int>(0, (sum, item) => sum + item.montant);
     final totalSorties = sorties.fold<int>(0, (sum, item) => sum + item.montant);
     final solde = totalEntrees - totalSorties;
 
+    final fmtTotalEntrees = CurrencyManager.formatConverted(totalEntrees, currencySymbol);
+    final fmtTotalSorties = CurrencyManager.formatConverted(totalSorties, currencySymbol);
+    final fmtSolde = CurrencyManager.formatConverted(solde, currencySymbol);
+
     buffer.writeln("====================================================");
     buffer.writeln("💰 DÉPENSIA - RAPPORT FINANCIER MENSUEL");
     buffer.writeln("Période : $month");
+    buffer.writeln("Devise  : $currencySymbol");
     buffer.writeln("====================================================\n");
 
     buffer.writeln("📊 RÉSUMÉ DE LA PÉRIODE :");
-    buffer.writeln("  • Total des Revenus (Entrées)  : $totalEntrees FCFA");
-    buffer.writeln("  • Total des Dépenses (Sorties) : $totalSorties FCFA");
-    buffer.writeln("  • Solde Net de la Période      : $solde FCFA\n");
+    buffer.writeln("  • Total des Revenus (Entrées)  : +$fmtTotalEntrees");
+    buffer.writeln("  • Total des Dépenses (Sorties) : -$fmtTotalSorties");
+    buffer.writeln("  • Solde Net de la Période      : $fmtSolde\n");
+
+    // Section Plafonds
+    buffer.writeln("----------------------------------------------------");
+    buffer.writeln("🎯 SUIVI DES PLAFONDS DE BUDGET PAR CATÉGORIE :");
+    buffer.writeln("----------------------------------------------------");
+    final catTotals = _computeCategoryTotals(sorties);
+    final checkedCategories = categoryLimits.keys.toList();
+
+    if (checkedCategories.isEmpty) {
+      buffer.writeln("  Aucun plafond de catégorie activé pour ce rapport.\n");
+    } else {
+      for (var cat in checkedCategories) {
+        final spent = catTotals[cat] ?? 0;
+        final limit = categoryLimits[cat] ?? 50000;
+        final ratioPct = limit > 0 ? ((spent / limit) * 100).round() : 0;
+        String status = "OK";
+        if (spent >= limit) {
+          status = "DÉPASSÉ ⚠️";
+        } else if (ratioPct >= 80) {
+          status = "ALERTE 🟠";
+        }
+        final fmtSpent = CurrencyManager.formatConverted(spent, currencySymbol);
+        final fmtLimit = CurrencyManager.formatConverted(limit, currencySymbol);
+        buffer.writeln("  • ${cat.padRight(15)} : $fmtSpent / $fmtLimit [$ratioPct% - $status]");
+      }
+      buffer.writeln("");
+    }
 
     buffer.writeln("----------------------------------------------------");
     buffer.writeln("💵 DÉTAIL DES ENTRÉES (${entrees.length}) :");
@@ -62,7 +164,8 @@ class ReportExporter {
       buffer.writeln("  Aucune entrée enregistrée pour cette période.\n");
     } else {
       for (var e in entrees) {
-        buffer.writeln("  • [${e.date}] ${e.origine.padRight(25)} : +${e.montant} FCFA");
+        final fmtAmt = "+${CurrencyManager.formatConverted(e.montant, currencySymbol)}";
+        buffer.writeln("  • [${e.date}] ${e.origine.padRight(25)} : $fmtAmt");
       }
       buffer.writeln("");
     }
@@ -74,7 +177,8 @@ class ReportExporter {
       buffer.writeln("  Aucune dépense enregistrée pour cette période.\n");
     } else {
       for (var s in sorties) {
-        buffer.writeln("  • [${s.date}] ${s.message.padRight(25)} : -${s.montant} FCFA");
+        final fmtAmt = "-${CurrencyManager.formatConverted(s.montant, currencySymbol)}";
+        buffer.writeln("  • [${s.date}] ${s.message.padRight(25)} : $fmtAmt");
       }
       buffer.writeln("");
     }
@@ -91,7 +195,24 @@ class ReportExporter {
     required String month,
     required List<EntreeEntity> entrees,
     required List<SortieEntity> sorties,
+    required Map<String, int> categoryLimits,
+    required String currencySymbol,
   }) {
+    final pdfContent = generatePdfTextReport(
+      month: month,
+      entrees: entrees,
+      sorties: sorties,
+      categoryLimits: categoryLimits,
+      currencySymbol: currencySymbol,
+    );
+    final csvContent = generateCsvReport(
+      month: month,
+      entrees: entrees,
+      sorties: sorties,
+      categoryLimits: categoryLimits,
+      currencySymbol: currencySymbol,
+    );
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -99,9 +220,9 @@ class ReportExporter {
       builder: (context) {
         return Container(
           height: MediaQuery.of(context).size.height * 0.8,
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          decoration: BoxDecoration(
+            color: Theme.of(context).cardColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           padding: const EdgeInsets.all(20),
           child: DefaultTabController(
@@ -114,10 +235,14 @@ class ReportExporter {
                   children: [
                     Text(
                       "Export du Rapport ($month)",
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.close_rounded),
+                      icon: Icon(Icons.close_rounded, color: Theme.of(context).colorScheme.onSurface),
                       onPressed: () => Navigator.pop(context),
                     ),
                   ],
@@ -138,13 +263,13 @@ class ReportExporter {
                     children: [
                       _buildReportPreview(
                         context: context,
-                        content: generatePdfTextReport(month: month, entrees: entrees, sorties: sorties),
+                        content: pdfContent,
                         formatName: "PDF / Texte",
                         extension: ".pdf",
                       ),
                       _buildReportPreview(
                         context: context,
-                        content: generateCsvReport(month: month, entrees: entrees, sorties: sorties),
+                        content: csvContent,
                         formatName: "Excel / CSV",
                         extension: ".csv",
                       ),
@@ -165,6 +290,8 @@ class ReportExporter {
     required String formatName,
     required String extension,
   }) {
+    final textColor = Theme.of(context).colorScheme.onSurface;
+
     return Column(
       children: [
         Expanded(
@@ -172,18 +299,18 @@ class ReportExporter {
             width: double.infinity,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AppColors.background,
+              color: Theme.of(context).scaffoldBackgroundColor,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
             ),
             child: SingleChildScrollView(
               child: SelectableText(
                 content,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 12,
                   height: 1.4,
-                  color: AppColors.textPrimary,
+                  color: textColor,
                 ),
               ),
             ),
@@ -248,6 +375,9 @@ class ReportExporter {
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (dialogContext, setStateDialog) {
+            final cardBg = Theme.of(dialogContext).cardColor;
+            final textColor = Theme.of(dialogContext).colorScheme.onSurface;
+
             final folders = [
               {"name": "Téléchargements (Downloads)", "sub": "Stockage Téléphone / Downloads"},
               {"name": "Documents / Dépensia", "sub": "Stockage Téléphone / Documents / Dépensia"},
@@ -256,6 +386,7 @@ class ReportExporter {
 
             return AlertDialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+              backgroundColor: cardBg,
               title: const Row(
                 children: [
                   Icon(Icons.drive_folder_upload_rounded, color: AppColors.primaryGreen, size: 28),
@@ -272,17 +403,17 @@ class ReportExporter {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     "Où souhaitez-vous enregistrer le rapport ?",
-                    style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                    style: TextStyle(fontSize: 13, color: textColor.withValues(alpha: 0.7)),
                   ),
                   const SizedBox(height: 16),
 
                   ...folders.map((f) {
                     final isSelected = selectedFolder == f["name"];
                     return ListTile(
-                      title: Text(f["name"]!),
-                      subtitle: Text(f["sub"]!, style: const TextStyle(fontSize: 11)),
+                      title: Text(f["name"]!, style: TextStyle(color: textColor)),
+                      subtitle: Text(f["sub"]!, style: TextStyle(fontSize: 11, color: textColor.withValues(alpha: 0.6))),
                       trailing: isSelected ? const Icon(Icons.check_circle_rounded, color: AppColors.primaryGreen) : null,
                       onTap: () {
                         setStateDialog(() {
@@ -329,6 +460,7 @@ class ReportExporter {
                         builder: (context) {
                           return AlertDialog(
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                            backgroundColor: Theme.of(context).cardColor,
                             title: const Row(
                               children: [
                                 Icon(Icons.check_circle_rounded, color: AppColors.primaryGreen, size: 28),
@@ -347,7 +479,7 @@ class ReportExporter {
                               children: [
                                 Text(
                                   "Le fichier physique $filename a été directement écrit sur la mémoire du téléphone dans :",
-                                  style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                                  style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7)),
                                 ),
                                 const SizedBox(height: 8),
                                 Container(
@@ -362,9 +494,9 @@ class ReportExporter {
                                   ),
                                 ),
                                 const SizedBox(height: 12),
-                                const Text(
+                                Text(
                                   "Le contenu a également été copié dans votre presse-papiers pour être partagé facilement par WhatsApp, E-mail ou Drive.",
-                                  style: TextStyle(fontSize: 12, color: AppColors.textPrimary, height: 1.3),
+                                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface, height: 1.3),
                                 ),
                               ],
                             ),

@@ -3,19 +3,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 class BudgetManager {
   static const String keyPrefix = "BUDGET_LIMIT_";
 
-  static Map<String, int> defaultLimits = {
-    "Alimentation": 50000,
-    "Transport": 30000,
-    "Loisirs": 20000,
-    "Santé": 25000,
-    "Maison": 40000,
-    "Autre": 15000,
-  };
+  static const List<String> categories = [
+    "Alimentation",
+    "Transport",
+    "Loisirs",
+    "Santé",
+    "Maison",
+    "Autre",
+  ];
 
   static Future<int> getLimit(String category) async {
     final prefs = await SharedPreferences.getInstance();
-    final defaultVal = defaultLimits[category] ?? 30000;
-    return prefs.getInt("$keyPrefix$category") ?? defaultVal;
+    return prefs.getInt("$keyPrefix$category") ?? 50000;
   }
 
   static Future<void> setLimit(String category, int limit) async {
@@ -23,10 +22,19 @@ class BudgetManager {
     await prefs.setInt("$keyPrefix$category", limit);
   }
 
+  static Future<void> removeLimit(String category) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove("$keyPrefix$category");
+  }
+
   static Future<Map<String, int>> getAllLimits() async {
+    final prefs = await SharedPreferences.getInstance();
     final Map<String, int> result = {};
-    for (var cat in defaultLimits.keys) {
-      result[cat] = await getLimit(cat);
+    for (var cat in categories) {
+      final val = prefs.getInt("$keyPrefix$cat");
+      if (val != null) {
+        result[cat] = val;
+      }
     }
     return result;
   }

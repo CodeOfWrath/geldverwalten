@@ -4,6 +4,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/util/budget_manager.dart';
 import '../../../../core/util/currency_manager.dart';
 import '../../../../core/util/data_change_notifier.dart';
+import '../../../../core/util/db_loading_dialog.dart';
 import '../../../../core/util/notification_manager.dart';
 import '../../../auth/domain/entities/user_entity.dart';
 import '../../../auth/presentation/pages/login_page.dart';
@@ -84,7 +85,7 @@ class _AccueilTabState extends State<AccueilTab> {
     final now = DateTime.now();
     return _allSorties.where((s) {
       final dt = _parseDate(s.date);
-      if (dt == null) return true; // Include if date format unparsed
+      if (dt == null) return true;
 
       if (_selectedPeriod == "Jour") {
         return dt.year == now.year && dt.month == now.month && dt.day == now.day;
@@ -152,6 +153,243 @@ class _AccueilTabState extends State<AccueilTab> {
     return totals;
   }
 
+  /// Explicit date formatting for card title
+  String get _mainCardTitle {
+    final now = DateTime.now();
+    final dayStr = "${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}";
+
+    if (_selectedPeriod == "Jour") {
+      return "Dépenses du $dayStr";
+    } else if (_selectedPeriod == "Semaine") {
+      final startOfWeek = now.subtract(Duration(days: now.weekday - 1));
+      final endOfWeek = startOfWeek.add(const Duration(days: 6));
+      final startStr = "${startOfWeek.day.toString().padLeft(2, '0')}/${startOfWeek.month.toString().padLeft(2, '0')}";
+      final endStr = "${endOfWeek.day.toString().padLeft(2, '0')}/${endOfWeek.month.toString().padLeft(2, '0')}/${endOfWeek.year}";
+      return "Dépenses du $startStr au $endStr";
+    } else {
+      const months = [
+        "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+        "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"
+      ];
+      final monthName = months[now.month - 1];
+      return "Dépenses de $monthName ${now.year}";
+    }
+  }
+
+  /// Explicit short label for filter buttons
+  String _getPeriodButtonText(String period) {
+    final now = DateTime.now();
+    if (period == "Jour") {
+      return "${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}";
+    } else if (period == "Semaine") {
+      final startOfWeek = now.subtract(Duration(days: now.weekday - 1));
+      final endOfWeek = startOfWeek.add(const Duration(days: 6));
+      return "${startOfWeek.day.toString().padLeft(2, '0')}/${startOfWeek.month.toString().padLeft(2, '0')} - ${endOfWeek.day.toString().padLeft(2, '0')}/${endOfWeek.month.toString().padLeft(2, '0')}";
+    } else {
+      const months = [
+        "Janv.", "Févr.", "Mars", "Avril", "Mai", "Juin",
+        "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."
+      ];
+      return "${months[now.month - 1]} ${now.year}";
+    }
+  }
+
+  /// Calculates chronological time progress ratio for X-axis truncation
+  double _calculateTimeProgressRatio(String period) {
+    final now = DateTime.now();
+    if (period == "Jour") {
+      final hourFraction = (now.hour + now.minute / 60.0) / 24.0;
+      return hourFraction.clamp(0.08, 1.0);
+    } else if (period == "Semaine") {
+      final weekFraction = (now.weekday - 1 + (now.hour / 24.0)) / 7.0;
+      return weekFraction.clamp(0.14, 1.0);
+    } else {
+      final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
+      final monthFraction = (now.day - 1 + (now.hour / 24.0)) / daysInMonth;
+      return monthFraction.clamp(0.08, 1.0);
+    }
+  }
+
+  Future<void> _showSetLimitsDialog() async {
+    const categories = BudgetManager.categories;
+    final Map<String, TextEditingController> controllers = {};
+    final Map<String, bool> enabledMap = {};
+
+    for (var cat in categories) {
+      final currentBaseLimit = _categoryLimits[cat] ?? 50000;
+      final convertedVal = CurrencyManager.fromBaseFcfa(currentBaseLimit, _currencySymbol);
+      final textVal = _currencySymbol == "FCFA" || _currencySymbol == "FG" || _currencySymbol == "₦"
+          ? convertedVal.round().toString()
+          : convertedVal.toStringAsFixed(2);
+      controllers[cat] = TextEditingController(text: textVal);
+      enabledMap[cat] = _categoryLimits.containsKey(cat);
+    }
+
+    return showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (builderContext, setDialogState) {
+            final cardBg = Theme.of(dialogContext).cardColor;
+            final textColor = Theme.of(dialogContext).colorScheme.onSurface;
+            final subtextColor = textColor.withValues(alpha: 0.7);
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              backgroundColor: cardBg,
+              title: Row(
+                children: [
+                  const Icon(Icons.settings_suggest_rounded, color: AppColors.primaryGreen, size: 26),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      "Plafonds de dépenses ($_currencySymbol)",
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: textColor),
+                    ),
+                  ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "Cochez les catégories à plafonner et renseignez leurs montants :",
+                      style: TextStyle(fontSize: 12, color: subtextColor),
+                    ),
+                    const SizedBox(height: 14),
+                    ...categories.map((cat) {
+                      final isChecked = enabledMap[cat] ?? false;
+                      final controller = controllers[cat]!;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12.0),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: isChecked ? AppColors.primaryGreen.withValues(alpha: 0.08) : cardBg,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isChecked ? AppColors.primaryGreen : AppColors.border.withValues(alpha: 0.3),
+                            width: isChecked ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Checkbox(
+                                  value: isChecked,
+                                  activeColor: AppColors.primaryGreen,
+                                  onChanged: (val) {
+                                    setDialogState(() {
+                                      enabledMap[cat] = val ?? false;
+                                    });
+                                  },
+                                ),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      setDialogState(() {
+                                        enabledMap[cat] = !isChecked;
+                                      });
+                                    },
+                                    child: Text(
+                                      cat,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: isChecked ? textColor : subtextColor,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (isChecked) ...[
+                              const SizedBox(height: 4),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                                child: TextField(
+                                  controller: controller,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  style: TextStyle(color: textColor, fontWeight: FontWeight.bold),
+                                  decoration: InputDecoration(
+                                    labelText: "Limite mensuelle pour $cat",
+                                    suffixText: _currencySymbol,
+                                    prefixIcon: const Icon(Icons.tune_rounded, color: AppColors.primaryGreen, size: 20),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    // Annuler : ferme immédiatement sans modifier la base ni notifier d'événement !
+                    Navigator.pop(dialogContext);
+                  },
+                  child: const Text("Annuler"),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    int countSaved = 0;
+                    for (var cat in categories) {
+                      if (enabledMap[cat] == true) {
+                        final inputVal = double.tryParse(controllers[cat]!.text.trim().replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0.0;
+                        final baseFcfaLimit = CurrencyManager.toBaseFcfa(inputVal, _currencySymbol);
+                        await BudgetManager.setLimit(cat, baseFcfaLimit);
+                        countSaved++;
+                      } else {
+                        await BudgetManager.removeLimit(cat);
+                      }
+                    }
+
+                    if (dialogContext.mounted) {
+                      Navigator.pop(dialogContext);
+                    }
+
+                    dataChangeNotifier.notifyDataChanged();
+
+                    if (mounted) {
+                      if (countSaved > 0) {
+                        await DbDialogs.showSuccess(
+                          context,
+                          title: "Plafonds enregistrés !",
+                          message: "$countSaved plafond(s) de budget sauvegardé(s) avec succès.",
+                        );
+                      } else {
+                        await DbDialogs.showSuccess(
+                          context,
+                          title: "Plafonds mis à jour !",
+                          message: "Toutes les catégories décochées ont été retirées des plafonds.",
+                        );
+                      }
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryGreen,
+                    minimumSize: const Size(120, 44),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                  ),
+                  child: const Text("Enregistrer"),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -183,7 +421,7 @@ class _AccueilTabState extends State<AccueilTab> {
 
                 const SizedBox(height: 20),
 
-                // 5. Dual Line Chart Card with Dynamic Values Callouts
+                // 5. Dual Line Chart Card with Dynamic Axes & Explanations
                 _buildLineChartCard(context),
 
                 const SizedBox(height: 24),
@@ -313,11 +551,7 @@ class _AccueilTabState extends State<AccueilTab> {
 
   Widget _buildMainExpenseCard() {
     final formattedTotal = CurrencyManager.formatConverted(_totalDepensesPeriod, _currencySymbol);
-    final titlePeriod = _selectedPeriod == "Jour"
-        ? "Dépenses aujourd'hui"
-        : _selectedPeriod == "Semaine"
-            ? "Dépenses cette semaine"
-            : "Dépenses ce mois-ci";
+    final cardTitle = _mainCardTitle;
 
     return Container(
       width: double.infinity,
@@ -343,12 +577,14 @@ class _AccueilTabState extends State<AccueilTab> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                titlePeriod,
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
+              Expanded(
+                child: Text(
+                  cardTitle,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               Container(
@@ -386,11 +622,13 @@ class _AccueilTabState extends State<AccueilTab> {
             children: [
               const Icon(Icons.account_balance_wallet_outlined, color: AppColors.yellowEnergy, size: 20),
               const SizedBox(width: 6),
-              Text(
-                _filteredSorties.isEmpty
-                    ? "Aucune dépense sur cette période."
-                    : "${_filteredSorties.length} transaction(s) ($titlePeriod)",
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12),
+              Expanded(
+                child: Text(
+                  _filteredSorties.isEmpty
+                      ? "Aucune dépense enregistrée sur ce filtre."
+                      : "${_filteredSorties.length} transaction(s) ($cardTitle)",
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12),
+                ),
               ),
             ],
           ),
@@ -401,45 +639,64 @@ class _AccueilTabState extends State<AccueilTab> {
 
   Widget _buildPeriodSelector(BuildContext context) {
     final periods = ["Jour", "Semaine", "Mois"];
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: periods.map((period) {
-        final isSelected = _selectedPeriod == period;
-        return Expanded(
-          child: GestureDetector(
-            onTap: () {
-              setState(() {
-                _selectedPeriod = period;
-              });
-            },
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.primaryGreen : Theme.of(context).cardColor,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isSelected ? AppColors.primaryGreen : AppColors.border.withValues(alpha: 0.3),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: periods.map((period) {
+            final isSelected = _selectedPeriod == period;
+            return Expanded(
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _selectedPeriod = period;
+                  });
+                },
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    color: isSelected ? AppColors.primaryGreen : Theme.of(context).cardColor,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isSelected ? AppColors.primaryGreen : AppColors.border.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        period,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: isSelected ? Colors.white : Theme.of(context).colorScheme.onSurface,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _getPeriodButtonText(period),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: isSelected ? Colors.white70 : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              child: Text(
-                period,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: isSelected ? Colors.white : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.8),
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-          ),
-        );
-      }).toList(),
+            );
+          }).toList(),
+        ),
+      ],
     );
   }
 
   Widget _buildLineChartCard(BuildContext context) {
     final textColor = Theme.of(context).colorScheme.onSurface;
+    final timeRatio = _calculateTimeProgressRatio(_selectedPeriod);
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -455,7 +712,7 @@ class _AccueilTabState extends State<AccueilTab> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                "Graphique des flux ($_selectedPeriod)",
+                "Graphique des flux (${_getPeriodButtonText(_selectedPeriod)})",
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 15,
@@ -467,7 +724,7 @@ class _AccueilTabState extends State<AccueilTab> {
           ),
           const SizedBox(height: 12),
 
-          // Chart Legend Row
+          // Clean Legend Row
           const Row(
             children: [
               Row(
@@ -491,14 +748,16 @@ class _AccueilTabState extends State<AccueilTab> {
           const SizedBox(height: 16),
 
           SizedBox(
-            height: 140,
+            height: 160,
             child: CustomPaint(
-              size: const Size(double.infinity, 140),
+              size: const Size(double.infinity, 160),
               painter: _DualLineChartPainter(
                 totalIncome: _totalRevenusPeriod,
                 totalExpense: _totalDepensesPeriod,
                 currency: _currencySymbol,
                 textColor: textColor,
+                period: _selectedPeriod,
+                timeProgressRatio: timeRatio,
               ),
             ),
           ),
@@ -509,6 +768,8 @@ class _AccueilTabState extends State<AccueilTab> {
 
   Widget _buildCategoryBreakdownSection(BuildContext context) {
     final totals = _categoryTotals;
+    final textColor = Theme.of(context).colorScheme.onSurface;
+    final checkedCategories = _categoryLimits.keys.toList();
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -520,24 +781,42 @@ class _AccueilTabState extends State<AccueilTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            "Répartition & Limites ($_selectedPeriod)",
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  "Répartition & Plafonds ($_selectedPeriod)",
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: textColor,
+                  ),
+                ),
+              ),
+              ElevatedButton.icon(
+                onPressed: _showSetLimitsDialog,
+                icon: const Icon(Icons.tune_rounded, size: 16),
+                label: const Text("Définir", style: TextStyle(fontSize: 12)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryGreen,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  minimumSize: const Size(0, 36),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
-          if (_filteredSorties.isEmpty)
+          if (checkedCategories.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 16.0),
               child: Center(
                 child: Text(
-                  "Aucune dépense enregistrée pour cette période.\nAppuyez sur '+' pour ajouter une dépense.",
+                  "Aucun plafond de catégorie activé.\nAppuyez sur 'Définir' pour cocher les catégories à afficher.",
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                    color: textColor.withValues(alpha: 0.6),
                     fontSize: 13,
                   ),
                 ),
@@ -546,12 +825,21 @@ class _AccueilTabState extends State<AccueilTab> {
           else
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildBudgetProgressRow(context, "Alimentation", totals["Alimentation"] ?? 0, AppColors.catAlimentation),
-                _buildBudgetProgressRow(context, "Transport", totals["Transport"] ?? 0, AppColors.catTransport),
-                _buildBudgetProgressRow(context, "Loisirs", totals["Loisirs"] ?? 0, AppColors.catLoisirs),
-                _buildBudgetProgressRow(context, "Santé", totals["Santé"] ?? 0, AppColors.catSante),
-              ],
+              children: checkedCategories.map((cat) {
+                final spent = totals[cat] ?? 0;
+                final color = cat == "Alimentation"
+                    ? AppColors.catAlimentation
+                    : cat == "Transport"
+                        ? AppColors.catTransport
+                        : cat == "Loisirs"
+                            ? AppColors.catLoisirs
+                            : cat == "Santé"
+                                ? AppColors.catSante
+                                : cat == "Maison"
+                                    ? AppColors.catMaison
+                                    : AppColors.catAutre;
+                return _buildBudgetProgressRow(context, cat, spent, color);
+              }).toList(),
             ),
         ],
       ),
@@ -605,16 +893,34 @@ class _DualLineChartPainter extends CustomPainter {
   final int totalExpense;
   final String currency;
   final Color textColor;
+  final String period;
+  final double timeProgressRatio;
 
   _DualLineChartPainter({
     required this.totalIncome,
     required this.totalExpense,
     required this.currency,
     required this.textColor,
+    required this.period,
+    required this.timeProgressRatio,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
+    const double leftMargin = 38.0;
+    const double bottomMargin = 22.0;
+
+    final chartWidth = size.width - leftMargin;
+    final chartHeight = size.height - bottomMargin;
+
+    final axisPaint = Paint()
+      ..color = textColor.withValues(alpha: 0.25)
+      ..strokeWidth = 1.0;
+
+    final gridPaint = Paint()
+      ..color = textColor.withValues(alpha: 0.1)
+      ..strokeWidth = 0.8;
+
     final incomePaint = Paint()
       ..color = AppColors.primaryGreen
       ..strokeWidth = 3.5
@@ -633,79 +939,100 @@ class _DualLineChartPainter extends CustomPainter {
       ..color = AppColors.accentRed
       ..style = PaintingStyle.fill;
 
+    // 1. Draw Axes & Grid
+    canvas.drawLine(const Offset(leftMargin, 0), Offset(leftMargin, chartHeight), axisPaint);
+    canvas.drawLine(Offset(leftMargin, chartHeight), Offset(size.width, chartHeight), axisPaint);
+
     final maxVal = (totalIncome > totalExpense ? totalIncome : totalExpense).clamp(1, 1000000000);
-    final incomeRatio = (totalIncome / maxVal).clamp(0.08, 1.0);
-    final expenseRatio = (totalExpense / maxVal).clamp(0.08, 1.0);
 
-    // Dynamic Y positions following curve height
-    final rawYIncome = size.height * (0.85 - 0.65 * incomeRatio);
-    final rawYExpense = size.height * (0.85 - 0.65 * expenseRatio);
+    // Y Axis Ticks (Max, Max/2, 0)
+    _drawAxisText(canvas, "0", Offset(4, chartHeight - 6), textColor);
+    _drawAxisText(
+      canvas,
+      CurrencyManager.formatConverted((maxVal / 2).round(), currency),
+      Offset(4, chartHeight * 0.5 - 6),
+      textColor,
+    );
+    _drawAxisText(
+      canvas,
+      CurrencyManager.formatConverted(maxVal, currency),
+      const Offset(4, 4),
+      textColor,
+    );
 
-    // Anti-overlap spacing calculation
-    double badgeYIncome = rawYIncome - 12;
-    double badgeYExpense = rawYExpense - 12;
+    canvas.drawLine(Offset(leftMargin, chartHeight * 0.5), Offset(size.width, chartHeight * 0.5), gridPaint);
+    canvas.drawLine(const Offset(leftMargin, 0), Offset(size.width, 0), gridPaint);
 
-    const double minSpacing = 28.0;
-    if ((badgeYIncome - badgeYExpense).abs() < minSpacing) {
-      if (totalIncome >= totalExpense) {
-        badgeYIncome = (rawYIncome - 14).clamp(0.0, size.height - 24.0);
-        badgeYExpense = badgeYIncome + minSpacing;
-      } else {
-        badgeYExpense = (rawYExpense - 14).clamp(0.0, size.height - 24.0);
-        badgeYIncome = badgeYExpense + minSpacing;
-      }
+    // X Axis Ticks across the full period
+    List<String> xTicks = [];
+    if (period == "Jour") {
+      xTicks = ["00h", "08h", "16h", "24h"];
+    } else if (period == "Semaine") {
+      xTicks = ["Lun", "Mer", "Ven", "Dim"];
+    } else {
+      xTicks = ["1er", "10", "20", "30"];
     }
 
-    badgeYIncome = badgeYIncome.clamp(0.0, size.height - 24.0);
-    badgeYExpense = badgeYExpense.clamp(0.0, size.height - 24.0);
+    final xStep = chartWidth / (xTicks.length - 1);
+    for (int i = 0; i < xTicks.length; i++) {
+      final xPos = leftMargin + i * xStep;
+      _drawAxisText(canvas, xTicks[i], Offset(xPos - 8, chartHeight + 4), textColor);
+    }
 
-    // Format text with currency conversion
+    // 2. Compute Exact Chronological End X Position based on current time!
+    final currentProgressX = leftMargin + chartWidth * timeProgressRatio.clamp(0.08, 1.0);
+
+    // Y values: 0 at origin (chartHeight), target height at currentProgressX
+    final incomeRatio = totalIncome > 0 ? (totalIncome / maxVal).clamp(0.05, 1.0) : 0.0;
+    final expenseRatio = totalExpense > 0 ? (totalExpense / maxVal).clamp(0.05, 1.0) : 0.0;
+
+    final targetYIncome = chartHeight * (1.0 - 0.85 * incomeRatio);
+    final targetYExpense = chartHeight * (1.0 - 0.85 * expenseRatio);
+
+    // 3. Compute Non-Overlapping Badge Positions at currentProgressX
     final textIncome = "+${CurrencyManager.formatConverted(totalIncome, currency)}";
     final textExpense = "-${CurrencyManager.formatConverted(totalExpense, currency)}";
 
-    // Measure text width
     final tpIncome = _layoutText(textIncome, AppColors.primaryGreen);
     final tpExpense = _layoutText(textExpense, AppColors.accentRed);
 
     final badgeWidthIncome = tpIncome.width + 16;
     final badgeWidthExpense = tpExpense.width + 16;
 
-    final badgeXIncome = (size.width - badgeWidthIncome).clamp(0.0, size.width - badgeWidthIncome);
-    final badgeXExpense = (size.width - badgeWidthExpense).clamp(0.0, size.width - badgeWidthExpense);
+    final badgeXIncome = (currentProgressX + 6).clamp(leftMargin, size.width - badgeWidthIncome);
+    final badgeXExpense = (currentProgressX + 6).clamp(leftMargin, size.width - badgeWidthExpense);
 
-    final curveMaxXIncome = badgeXIncome - 6;
-    final curveMaxXExpense = badgeXExpense - 6;
+    double badgeYIncome = targetYIncome - 12;
+    double badgeYExpense = targetYExpense - 12;
 
-    // 1. Curve Points
-    final p1Income = Offset(0, size.height * 0.85);
-    final p2Income = Offset(curveMaxXIncome * 0.5, (size.height * 0.85 + rawYIncome) / 2);
-    final p3Income = Offset(curveMaxXIncome, rawYIncome);
+    const double minSpacing = 28.0;
+    if ((badgeYIncome - badgeYExpense).abs() < minSpacing) {
+      if (totalIncome >= totalExpense) {
+        badgeYIncome = (targetYIncome - 14).clamp(0.0, chartHeight - 24.0);
+        badgeYExpense = badgeYIncome + minSpacing;
+      } else {
+        badgeYExpense = (targetYExpense - 14).clamp(0.0, chartHeight - 24.0);
+        badgeYIncome = badgeYExpense + minSpacing;
+      }
+    }
 
-    final p1Expense = Offset(0, size.height * 0.85);
-    final p2Expense = Offset(curveMaxXExpense * 0.5, (size.height * 0.85 + rawYExpense) / 2);
-    final p3Expense = Offset(curveMaxXExpense, rawYExpense);
+    badgeYIncome = badgeYIncome.clamp(0.0, chartHeight - 24.0);
+    badgeYExpense = badgeYExpense.clamp(0.0, chartHeight - 24.0);
 
-    // 2. Draw Income Curve up to the badge edge
-    final incomePath = Path()
-      ..moveTo(p1Income.dx, p1Income.dy)
-      ..cubicTo(curveMaxXIncome * 0.25, p1Income.dy, curveMaxXIncome * 0.35, p2Income.dy, p2Income.dx, p2Income.dy)
-      ..cubicTo(curveMaxXIncome * 0.65, p2Income.dy, curveMaxXIncome * 0.85, p3Income.dy, p3Income.dx, p3Income.dy);
+    // 4. Draw Income Straight Line from Flat Origin (leftMargin, chartHeight) up to currentProgressX
+    final p1Income = Offset(leftMargin, chartHeight);
+    final p3Income = Offset(currentProgressX, targetYIncome);
+    canvas.drawLine(p1Income, p3Income, incomePaint);
 
-    canvas.drawPath(incomePath, incomePaint);
+    // 5. Draw Expense Straight Line from Flat Origin (leftMargin, chartHeight) up to currentProgressX
+    final p1Expense = Offset(leftMargin, chartHeight);
+    final p3Expense = Offset(currentProgressX, targetYExpense);
+    canvas.drawLine(p1Expense, p3Expense, expensePaint);
 
-    // 3. Draw Expense Curve up to the badge edge
-    final expensePath = Path()
-      ..moveTo(p1Expense.dx, p1Expense.dy)
-      ..cubicTo(curveMaxXExpense * 0.25, p1Expense.dy, curveMaxXExpense * 0.35, p2Expense.dy, p2Expense.dx, p2Expense.dy)
-      ..cubicTo(curveMaxXExpense * 0.65, p2Expense.dy, curveMaxXExpense * 0.85, p3Expense.dy, p3Expense.dx, p3Expense.dy);
+    // 6. End Points & Dynamic Badges at currentProgressX
+    canvas.drawCircle(p3Income, 4.5, pointPaintIncome);
+    canvas.drawCircle(p3Expense, 4.5, pointPaintExpense);
 
-    canvas.drawPath(expensePath, expensePaint);
-
-    // 4. Draw End Points
-    canvas.drawCircle(p3Income, 4, pointPaintIncome);
-    canvas.drawCircle(p3Expense, 4, pointPaintExpense);
-
-    // 5. Draw Non-Overlapping Dynamic Badge Callouts
     _drawBadgeAt(
       canvas: canvas,
       tp: tpIncome,
@@ -725,6 +1052,20 @@ class _DualLineChartPainter extends CustomPainter {
       badgeHeight: tpExpense.height + 8,
       color: AppColors.accentRed,
     );
+  }
+
+  void _drawAxisText(Canvas canvas, String text, Offset offset, Color color) {
+    final textSpan = TextSpan(
+      text: text,
+      style: TextStyle(
+        color: color.withValues(alpha: 0.6),
+        fontSize: 9,
+        fontWeight: FontWeight.bold,
+      ),
+    );
+    final tp = TextPainter(text: textSpan, textDirection: TextDirection.ltr);
+    tp.layout();
+    tp.paint(canvas, offset);
   }
 
   TextPainter _layoutText(String text, Color color) {

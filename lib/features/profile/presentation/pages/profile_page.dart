@@ -467,15 +467,55 @@ class _ProfilePageState extends State<ProfilePage> {
                         icon: Icons.info_outline_rounded,
                         title: "À propos de Dépensia",
                         onTap: () {
-                          showAboutDialog(
+                          showDialog(
                             context: context,
-                            applicationName: "Dépensia",
-                            applicationVersion: "1.0.0",
-                            applicationLegalese: "By NTMG • © 2026 Dépensia",
-                            applicationIcon: const Text("💰", style: TextStyle(fontSize: 32)),
-                            children: const [
-                              Text("Dépensia est votre allié financier au quotidien. Gérez vos dépenses, vos revenus et vos objectifs d'épargne en toute sécurité et hors-ligne."),
-                            ],
+                            builder: (context) {
+                              final textColor = Theme.of(context).colorScheme.onSurface;
+                              final cardBg = Theme.of(context).cardColor;
+                              return AlertDialog(
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                                backgroundColor: cardBg,
+                                title: Row(
+                                  children: [
+                                    const Text("💰", style: TextStyle(fontSize: 32)),
+                                    const SizedBox(width: 12),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text("Dépensia", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: textColor)),
+                                        Text("Version 1.0.0", style: TextStyle(fontSize: 12, color: textColor.withValues(alpha: 0.6))),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                                content: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      "Dépensia est votre allié financier au quotidien. Gérez vos dépenses, vos revenus et vos objectifs d'épargne en toute sécurité et hors-ligne.",
+                                      style: TextStyle(fontSize: 13, height: 1.4, color: textColor),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      "By NTMG • © 2026 Dépensia",
+                                      style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: textColor.withValues(alpha: 0.6)),
+                                    ),
+                                  ],
+                                ),
+                                actions: [
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.pop(context),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.primaryGreen,
+                                      minimumSize: const Size(100, 42),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(21)),
+                                    ),
+                                    child: const Text("Fermer"),
+                                  ),
+                                ],
+                              );
+                            },
                           );
                         },
                       ),

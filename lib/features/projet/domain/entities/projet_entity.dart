@@ -20,4 +20,13 @@ class ProjetEntity {
     final ratio = montantActuel / montantCible;
     return ratio > 1.0 ? 1.0 : ratio;
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ProjetEntity && other.id == id;
+  }
+
+  @override
+  int get hashCode => id.hashCode;
 }

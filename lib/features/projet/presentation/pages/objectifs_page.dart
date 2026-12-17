@@ -23,14 +23,24 @@ class _ObjectifsPageState extends State<ObjectifsPage> {
   @override
   void initState() {
     super.initState();
+    // Initialize immediately synchronously so build() never hits LateInitializationError
+    _projetsFuture = sl.getProjetsUseCase();
     _loadProjets();
-    dataChangeNotifier.addListener(_loadProjets);
+    dataChangeNotifier.addListener(_reloadProjets);
   }
 
   @override
   void dispose() {
-    dataChangeNotifier.removeListener(_loadProjets);
+    dataChangeNotifier.removeListener(_reloadProjets);
     super.dispose();
+  }
+
+  void _reloadProjets() {
+    if (mounted) {
+      setState(() {
+        _projetsFuture = sl.getProjetsUseCase();
+      });
+    }
   }
 
   Future<void> _loadProjets() async {

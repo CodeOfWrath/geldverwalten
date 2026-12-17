@@ -92,7 +92,8 @@ class _AddExpensePageState extends State<AddExpensePage> {
       return;
     }
 
-    final enteredAmount = double.tryParse(amountText.replaceAll(RegExp(r'[^0-9.]'), '')) ?? 0.0;
+    final cleanAmountStr = amountText.replaceAll(',', '.').replaceAll(RegExp(r'[^0-9.]'), '');
+    final enteredAmount = double.tryParse(cleanAmountStr) ?? 0.0;
     if (enteredAmount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -135,7 +136,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
       int alertLimit = 0;
 
       if (isExpenseMode) {
-        // Calculate budget limit threshold
+        // Calculate budget limit threshold ONLY if limit is configured
         final existingSorties = await sl.getSortiesUseCase();
         int existingCatTotal = 0;
         for (var s in existingSorties) {
@@ -144,10 +145,13 @@ class _AddExpensePageState extends State<AddExpensePage> {
           }
         }
 
-        alertLimit = await BudgetManager.getLimit(selectedCategory);
-        alertNewTotal = existingCatTotal + intAmountFcfa;
-        if (alertLimit > 0) {
-          alertPct = ((alertNewTotal / alertLimit) * 100).toInt();
+        final limitsMap = await BudgetManager.getAllLimits();
+        if (limitsMap.containsKey(selectedCategory)) {
+          alertLimit = limitsMap[selectedCategory]!;
+          alertNewTotal = existingCatTotal + intAmountFcfa;
+          if (alertLimit > 0) {
+            alertPct = ((alertNewTotal / alertLimit) * 100).toInt();
+          }
         }
 
         await sl.addSortieUseCase(raison, intAmountFcfa.toString(), 1);
@@ -285,6 +289,10 @@ class _AddExpensePageState extends State<AddExpensePage> {
     final cardBg = Theme.of(context).cardColor;
     final textColor = Theme.of(context).colorScheme.onSurface;
     final subtextColor = textColor.withValues(alpha: 0.7);
+
+    final dropdownSelectedProjet = (selectedProjet != null && _activeProjets.any((p) => p.id == selectedProjet!.id))
+        ? _activeProjets.firstWhere((p) => p.id == selectedProjet!.id)
+        : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -539,7 +547,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                       Expanded(
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<ProjetEntity?>(
-                            value: selectedProjet,
+                            value: dropdownSelectedProjet,
                             dropdownColor: cardBg,
                             style: TextStyle(color: textColor, fontSize: 13),
                             hint: Text(
@@ -604,7 +612,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                         children: [
                           const Icon(Icons.calendar_today_rounded, size: 20, color: AppColors.primaryGreen),
                           const SizedBox(width: 12),
-                          Text("Date", style: TextStyle(fontWeight: FontWeight.w500, color: textColor)),
+                          Text("Date", style: TextStyle(fontWeight: FontWeight.bold, color: textColor)),
                         ],
                       ),
                       Text(
@@ -633,7 +641,7 @@ class _AddExpensePageState extends State<AddExpensePage> {
                       children: [
                         const Icon(Icons.repeat_rounded, color: AppColors.primaryGreen, size: 20),
                         const SizedBox(width: 12),
-                        Text("Activer la récurrence", style: TextStyle(fontWeight: FontWeight.w500, color: textColor)),
+                        Text("Activer la récurrence", style: TextStyle(fontWeight: FontWeight.bold, color: textColor)),
                       ],
                     ),
                     Switch(
