@@ -27,10 +27,16 @@ class EntreeRepositoryImpl implements EntreeRepository {
 
   @override
   Future<dynamic> addEntree(String origine, int montant) async {
+    final now = DateTime.now();
+    final dayStr = now.day.toString().padLeft(2, '0');
+    final monthStr = now.month.toString().padLeft(2, '0');
+    final hourStr = now.hour.toString().padLeft(2, '0');
+    final minuteStr = now.minute.toString().padLeft(2, '0');
+
     final newModel = EntreeModel(
       montant: montant,
       origine: origine,
-      date: "${DateTime.now().day.toString().padLeft(2, '0')}/${DateTime.now().month.toString().padLeft(2, '0')}/${DateTime.now().year}",
+      date: "$dayStr/$monthStr/${now.year} $hourStr:$minuteStr",
     );
 
     // 1. Local-First Instant Write

@@ -39,11 +39,17 @@ class SortieRepositoryImpl implements SortieRepository {
   @override
   Future<dynamic> addSortie(String raison, String montant, int idProjet) async {
     final int montantInt = int.tryParse(montant.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    final now = DateTime.now();
+    final dayStr = now.day.toString().padLeft(2, '0');
+    final monthStr = now.month.toString().padLeft(2, '0');
+    final hourStr = now.hour.toString().padLeft(2, '0');
+    final minuteStr = now.minute.toString().padLeft(2, '0');
+
     final newModel = SortieModel(
       nomProjet: "Projet $idProjet",
       montant: montantInt,
       message: raison,
-      date: "${DateTime.now().day.toString().padLeft(2, '0')}/${DateTime.now().month.toString().padLeft(2, '0')}/${DateTime.now().year}",
+      date: "$dayStr/$monthStr/${now.year} $hourStr:$minuteStr",
     );
 
     // 1. Local-First Instant Write
